@@ -30,31 +30,53 @@ final class UnitBrowser {
     /// Called when a unit is found or its address resolves.
     @ObservationIgnored var onChange: ((DiscoveredUnit) -> Void)?
 
-    private var browser: NWBrowser?
+    @ObservationIgnored private var browser: NWBrowser?
+    /// Bumped by `stop`. Results and addresses that arrive from a search that has
+    /// since been stopped carry an older value and are dropped, so they can't
+    /// refill `found` after it was cleared.
+    @ObservationIgnored private var search = 0
+    /// Units whose address is being looked up, and those to look up again after.
+    @ObservationIgnored private var resolving: Set<String> = []
+    @ObservationIgnored private var resolveAgain: Set<String> = []
+    /// `getaddrinfo` blocks, for seconds if a unit has gone, so it gets threads of
+    /// its own rather than tying up the ones Swift's tasks share.
+    private static let resolveQueue = DispatchQueue(label: "PranaBar.resolve", qos: .utility, attributes: .concurrent)
 
     func start() {
         guard browser == nil else { return }
+        let search = search
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_prana._tcp", domain: nil), using: .tcp)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             let seen = results.compactMap(Self.unit(from:))
-            Task { @MainActor in self?.update(seen) }
+            Task { @MainActor in
+                guard let self, self.search == search else { return }
+                self.update(seen)
+            }
         }
         browser.stateUpdateHandler = { [weak self] state in
             let message: String? = switch state {
             case .failed(let error), .waiting(let error): error.localizedDescription
             default: nil
             }
-            Task { @MainActor in self?.error = message }
+            Task { @MainActor in
+                guard let self, self.search == search else { return }
+                self.error = message
+            }
         }
         browser.start(queue: .main)
         self.browser = browser
+        isRunning = true
     }
 
-    var isRunning: Bool { browser != nil }
+    private(set) var isRunning = false
 
     func stop() {
         browser?.cancel()
         browser = nil
+        isRunning = false
+        search += 1
+        resolving = []
+        resolveAgain = []
         found = []
         error = nil
     }
@@ -81,13 +103,22 @@ final class UnitBrowser {
         }
     }
 
-    /// Looks up the unit's current IPv4 address. Run on every browse change, since a
-    /// unit that reappears may have a new address.
+    /// Looks up the unit's current IPv4 address. Asked for on every browse change,
+    /// since a unit that reappears may have a new address. One lookup per unit at
+    /// a time: a request during a lookup runs once more when it finishes.
     private func resolve(_ id: String) {
-        Task.detached {
+        guard resolving.insert(id).inserted else {
+            resolveAgain.insert(id)
+            return
+        }
+        let search = search
+        Self.resolveQueue.async {
             let address = Self.ipv4Address(of: "\(id).local")
-            await MainActor.run { [weak self] in
-                guard let self, let address,
+            Task { @MainActor [weak self] in
+                guard let self, self.search == search else { return }
+                self.resolving.remove(id)
+                if self.resolveAgain.remove(id) != nil { self.resolve(id) }
+                guard let address,
                       let i = self.found.firstIndex(where: { $0.id == id }),
                       self.found[i].host != address else { return }
                 self.found[i].host = address

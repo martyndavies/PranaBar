@@ -34,7 +34,19 @@ public actor PranaClient {
     private let encoder = JSONEncoder()
 
     public init(host: String, port: Int = 80, timeout: TimeInterval = 4) throws {
-        guard let url = URL(string: "http://\(host):\(port)") else {
+        try self.init(host: host, port: port, timeout: timeout, protocolClasses: nil)
+    }
+
+    /// `protocolClasses` lets tests answer requests without a network.
+    init(host: String, port: Int = 80, timeout: TimeInterval = 4, protocolClasses: [AnyClass]?) throws {
+        // Built from parts, so a host carrying a scheme, port or path ("http://…",
+        // "192.168.1.40:80") is refused here rather than making a URL that never
+        // connects. `host(fromInput:)` tidies what a person typed first.
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = host
+        components.port = port
+        guard !host.isEmpty, host.allSatisfy(Self.isHostCharacter), let url = components.url else {
             throw PranaError.invalidHost(host)
         }
         baseURL = url
@@ -46,7 +58,36 @@ public actor PranaClient {
         // NSURLError -1009) until the app's Local Network permission takes effect.
         // An unreachable unit still fails via the timeouts above, since Wi-Fi is up.
         config.waitsForConnectivity = true
+        if let protocolClasses { config.protocolClasses = protocolClasses }
         session = URLSession(configuration: config)
+    }
+
+    deinit {
+        // Each client has its own session, which otherwise keeps its sockets until
+        // the app quits. Requests already running finish first.
+        session.finishTasksAndInvalidate()
+    }
+
+    /// The host from an address someone typed or pasted: "http://192.168.1.40/",
+    /// "192.168.1.40:80" and " 192.168.1.40 " all give "192.168.1.40". nil when
+    /// it isn't a plain host on port 80, the only port the unit serves.
+    public static func host(fromInput input: String) -> String? {
+        var host = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if host.lowercased().hasPrefix("http://") { host.removeFirst("http://".count) }
+        if let slash = host.firstIndex(of: "/") {
+            // A path is only allowed as a trailing slash.
+            guard host[slash...] == "/" else { return nil }
+            host = String(host[..<slash])
+        }
+        if host.hasSuffix(":80") { host.removeLast(":80".count) }
+        guard !host.isEmpty, host.allSatisfy(isHostCharacter) else { return nil }
+        return host
+    }
+
+    /// Letters, digits, dots, hyphens and underscores: an IPv4 address or a host
+    /// name. The unit doesn't answer over IPv6, so colons are out.
+    private static func isHostCharacter(_ c: Character) -> Bool {
+        c.isASCII && (c.isLetter || c.isNumber || c == "." || c == "-" || c == "_")
     }
 
     // MARK: Reads

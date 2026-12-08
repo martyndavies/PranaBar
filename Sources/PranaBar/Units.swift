@@ -13,7 +13,7 @@ final class Units {
         didSet { save() }
     }
     private(set) var defaultID: SavedUnit.ID? {
-        didSet { UserDefaults.standard.set(defaultID?.uuidString, forKey: Keys.defaultUnit) }
+        didSet { defaults.set(defaultID?.uuidString, forKey: Keys.defaultUnit) }
     }
     private(set) var stores: [SavedUnit.ID: PranaStore] = [:]
     let browser = UnitBrowser()
@@ -21,8 +21,10 @@ final class Units {
     /// Metres above sea level, used to correct pressure to what forecasts quote.
     /// 0 means no correction. One setting for all units, since they're in one house.
     var altitude: Double {
-        didSet { UserDefaults.standard.set(altitude, forKey: Keys.altitude) }
+        didSet { defaults.set(altitude, forKey: Keys.altitude) }
     }
+
+    private let defaults: UserDefaults
 
     /// First-launch discovery: units found are added without asking, so the app
     /// works straight away. Runs until shortly after the first unit is added, which
@@ -45,6 +47,8 @@ final class Units {
 
     private enum Keys {
         static let units = "units"
+        /// A copy of `units` that couldn't be read, kept so it isn't lost.
+        static let unreadableUnits = "unitsUnreadable"
         static let defaultUnit = "defaultUnit"
         static let altitude = "altitude"
         static let discoveryDone = "initialDiscoveryDone"
@@ -54,14 +58,27 @@ final class Units {
         static let legacyHost = "host"
     }
 
-    init() {
-        let defaults = UserDefaults.standard
+    /// `defaults` is there for tests, which use a suite of their own.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         altitude = defaults.double(forKey: Keys.altitude)
 
+        let stored = defaults.data(forKey: Keys.units)
+        var decoded: [SavedUnit]?
+        if let stored {
+            do {
+                decoded = try JSONDecoder().decode([SavedUnit].self, from: stored)
+            } catch {
+                // The list is saved again below, which would wipe what's there.
+                // Keep a copy, so the units can be recovered by hand.
+                Self.log.error("Couldn't read the saved units, starting with none: \(error, privacy: .public)")
+                defaults.set(stored, forKey: Keys.unreadableUnits)
+            }
+        }
+
         let loaded: [SavedUnit]
-        if let data = defaults.data(forKey: Keys.units),
-           let units = try? JSONDecoder().decode([SavedUnit].self, from: data) {
-            loaded = units
+        if let decoded {
+            loaded = decoded
         } else if let host = defaults.string(forKey: Keys.legacyHost) {
             // Upgrading from one host: keep it. Its device ID and name fill in
             // once it answers.
@@ -120,7 +137,9 @@ final class Units {
     /// Asks the unit for its details first, so a typo fails here rather than
     /// leaving a unit that never connects.
     func add(host: String) async throws {
-        let host = host.trimmingCharacters(in: .whitespaces)
+        guard let host = PranaClient.host(fromInput: host) else {
+            throw PranaError.invalidHost(host.trimmingCharacters(in: .whitespaces))
+        }
         let info = try await PranaClient(host: host).info()
         guard !saved.contains(deviceID: info.manufactureId, host: host) else {
             throw AddError.alreadyAdded(info.label.isEmpty ? host : info.label)
@@ -162,7 +181,7 @@ final class Units {
         saved.append(unit)
         startStore(unit)
         if defaultID == nil { defaultID = unit.id }
-        UserDefaults.standard.set(true, forKey: Keys.discoveryDone)
+        defaults.set(true, forKey: Keys.discoveryDone)
         if autoAdd, firstLaunchEnd == nil {
             firstLaunchEnd = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(30))
@@ -216,7 +235,7 @@ final class Units {
 
     private func save() {
         if let data = try? JSONEncoder().encode(saved) {
-            UserDefaults.standard.set(data, forKey: Keys.units)
+            defaults.set(data, forKey: Keys.units)
         }
     }
 }
