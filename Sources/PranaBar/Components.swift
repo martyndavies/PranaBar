@@ -83,20 +83,30 @@ struct FanGlyph: View {
     var size: CGFloat = 18
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Where the fan was pointing when the level last changed. It turns on from
+    /// there at the new speed; working the angle out from the clock alone would
+    /// make it jump whenever the speed changed.
+    @State private var anchor = (date: Date.now, angle: 0.0)
 
     var body: some View {
         let spinning = isOn && !reduceMotion
         TimelineView(.animation(paused: !spinning)) { context in
-            let degreesPerSecond = Double(40 + level * 70)
-            let angle = spinning
-                ? (context.date.timeIntervalSinceReferenceDate * degreesPerSecond).truncatingRemainder(dividingBy: 360)
-                : 0
             Image(systemName: "fan.fill")
                 .font(.system(size: size))
-                .rotationEffect(.degrees(angle))
+                .rotationEffect(.degrees(spinning ? angle(at: context.date, level: level) : 0))
         }
         .foregroundStyle(isOn ? .primary : .tertiary)
         .accessibilityHidden(true)
+        .onChange(of: level) { old, _ in
+            let now = Date.now
+            anchor = (now, angle(at: now, level: old))
+        }
+    }
+
+    private func angle(at date: Date, level: Int) -> Double {
+        let degreesPerSecond = Double(40 + level * 70)
+        return (anchor.angle + date.timeIntervalSince(anchor.date) * degreesPerSecond)
+            .truncatingRemainder(dividingBy: 360)
     }
 }
 

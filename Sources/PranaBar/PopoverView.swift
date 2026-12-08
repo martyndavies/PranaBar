@@ -37,8 +37,8 @@ struct PopoverView: View {
         .padding(16)
         .frame(width: 320)
         .onAppear {
+            // Restarts polling, which reads the unit straight away.
             store.isPopoverOpen = true
-            Task { await store.refresh() }
         }
         .onDisappear {
             store.isPopoverOpen = false
@@ -135,7 +135,7 @@ struct PopoverView: View {
             )
             Panel {
                 VStack(alignment: .leading, spacing: 8) {
-                    tileHeading(icon: AnyView(HumidityDrop(percent: state.humidity)), caption: "Air")
+                    tileHeading(caption: "Air") { HumidityDrop(percent: state.humidity) }
                     Text(state.humidity.map { "\($0)%" } ?? "–")
                         .font(.system(size: 15, weight: .medium, design: .rounded).monospacedDigit())
                         .frame(height: 16, alignment: .leading)
@@ -156,9 +156,9 @@ struct PopoverView: View {
     private func fanTile(title: String, arrow: String, fan: FanState, temperature: Double?, help: String) -> some View {
         Panel {
             VStack(alignment: .leading, spacing: 8) {
-                tileHeading(icon: AnyView(FanGlyph(level: fan.speed, isOn: fan.isOn)), caption: title, arrow: arrow)
+                tileHeading(caption: title, arrow: arrow) { FanGlyph(level: fan.speed, isOn: fan.isOn) }
                 LevelMeter(label: "Fan \(title.lowercased())", level: fan.speed, maxLevel: fan.maxLevel, isOn: fan.isOn, height: 16)
-                Label(temperature.map { String(format: "%.1f°", $0) } ?? "–", systemImage: "thermometer.medium")
+                Label(temperature.map { "\(Self.oneDecimal($0))°" } ?? "–", systemImage: "thermometer.medium")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .labelStyle(TightLabel())
@@ -167,12 +167,19 @@ struct PopoverView: View {
         .help("\(help) Fan \(fan.isOn ? "\(fan.speed) of \(fan.maxLevel)" : "off").")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Air \(title.lowercased())")
-        .accessibilityValue(fan.isOn ? "Fan \(fan.speed) of \(fan.maxLevel), \(temperature.map { String(format: "%.1f degrees", $0) } ?? "")" : "Fan off")
+        .accessibilityValue(fan.isOn
+            ? "Fan \(fan.speed) of \(fan.maxLevel)" + (temperature.map { ", \(Self.oneDecimal($0)) degrees" } ?? "")
+            : "Fan off")
     }
 
-    private func tileHeading(icon: AnyView, caption: String, arrow: String? = nil) -> some View {
+    /// One decimal place, with the decimal separator of the user's region.
+    private static func oneDecimal(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(1)))
+    }
+
+    private func tileHeading(caption: String, arrow: String? = nil, @ViewBuilder icon: () -> some View) -> some View {
         HStack(spacing: 4) {
-            icon
+            icon()
             Spacer(minLength: 0)
             if let arrow {
                 Image(systemName: arrow)

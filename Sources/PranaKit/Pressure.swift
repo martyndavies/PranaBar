@@ -107,9 +107,14 @@ public struct PressureHistory: Sendable {
         let span = last.date.timeIntervalSince(first.date)
         guard span >= Self.minimumSpan else { return nil }
 
-        let start = mean(samples.filter { $0.date.timeIntervalSince(first.date) <= Self.smoothing })
-        let end = mean(samples.filter { last.date.timeIntervalSince($0.date) <= Self.smoothing })
-        let perThreeHours = (end - start) * (Self.window / span)
+        let start = samples.filter { $0.date.timeIntervalSince(first.date) <= Self.smoothing }
+        let end = samples.filter { last.date.timeIntervalSince($0.date) <= Self.smoothing }
+        // Each average sits at the middle of its readings, not at the first or
+        // last one, so the change happened over the time between those middles.
+        // Dividing by the whole span instead under-reads: by a quarter at an hour.
+        let elapsed = meanDate(end) - meanDate(start)
+        guard elapsed > 0 else { return nil }
+        let perThreeHours = (mean(end) - mean(start)) * (Self.window / elapsed)
 
         switch perThreeHours {
         case ..<(-3.5): return .fallingFast
@@ -122,5 +127,9 @@ public struct PressureHistory: Sendable {
 
     private func mean(_ s: [Sample]) -> Double {
         s.map(\.hPa).reduce(0, +) / Double(max(1, s.count))
+    }
+
+    private func meanDate(_ s: [Sample]) -> TimeInterval {
+        s.map(\.date.timeIntervalSinceReferenceDate).reduce(0, +) / Double(max(1, s.count))
     }
 }

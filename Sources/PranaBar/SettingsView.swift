@@ -81,6 +81,8 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 420)
+        // It may have been changed in System Settings since this window last showed.
+        .onAppear { launchAtLogin = SMAppService.mainApp.status == .enabled }
         .sheet(isPresented: $showAdd) {
             AddUnitSheet()
         }
@@ -139,6 +141,8 @@ struct SettingsView: View {
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
+        // Nothing to do when the toggle was only catching up with the system.
+        guard enabled != (SMAppService.mainApp.status == .enabled) else { return }
         do {
             if enabled {
                 try SMAppService.mainApp.register()

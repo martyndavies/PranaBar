@@ -182,6 +182,37 @@ struct PranaKitTests {
         #expect(history([(0, 728), (180, 728)]).trend == .steady)
     }
 
+    // A steady 1.2 hPa per 3 hours, read every minute for an hour. The averages at
+    // each end sit 45 minutes apart, not 60; scaling by 60 gave 0.9, "steady".
+    @Test func pressureTrendAtOneHourIsNotUnderRead() {
+        var h = PressureHistory()
+        let start = Date(timeIntervalSince1970: 0)
+        for minute in 0...60 {
+            h.add(hPa: 1000 + 1.2 * Double(minute) / 180, at: start.addingTimeInterval(Double(minute) * 60))
+        }
+        #expect(h.trend == .rising)
+    }
+
+    @Test(arguments: [("192.168.1.40", "192.168.1.40"), (" 192.168.1.40 ", "192.168.1.40"),
+                      ("http://192.168.1.40", "192.168.1.40"), ("HTTP://192.168.1.40/", "192.168.1.40"),
+                      ("192.168.1.40:80", "192.168.1.40"), ("http://loft.local:80/", "loft.local")])
+    func typedAddressIsTidied(input: String, host: String) {
+        #expect(PranaClient.host(fromInput: input) == host)
+    }
+
+    // Port 80 is the only one the unit serves, and it has no HTTPS or IPv6.
+    @Test(arguments: ["", "   ", "192.168.1.40:8080", "https://192.168.1.40", "192.168.1.40/getState",
+                      "fe80::1", "two words"])
+    func typedAddressIsRefused(input: String) {
+        #expect(PranaClient.host(fromInput: input) == nil)
+    }
+
+    @Test func clientRefusesAHostThatIsNotOne() {
+        #expect(throws: PranaError.self) { try PranaClient(host: "http://192.168.1.40") }
+        #expect(throws: PranaError.self) { try PranaClient(host: "192.168.1.40:80") }
+        #expect(throws: PranaError.self) { try PranaClient(host: "") }
+    }
+
     @Test func pressureHistoryKeepsThreeHours() {
         let h = history([(0, 720), (100, 728), (200, 728)])
         #expect(h.samples.count == 2)

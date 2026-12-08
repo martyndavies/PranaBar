@@ -32,6 +32,9 @@ final class PranaStore {
             info = nil
             state = nil
             connection = .connecting
+            // Failures at the old address don't count against the new one, or its
+            // first dropped request would read as unreachable.
+            failures = 0
             makeClient()
             startPolling()
         }
@@ -54,7 +57,10 @@ final class PranaStore {
 
     var openInterval: Double = 3
     var closedInterval: Double = 45
+    /// How long the unit gets to act on a command before it's read again.
+    var settleDelay: Duration = .milliseconds(600)
 
+    private let newClient: (String) throws -> PranaClient
     private var client: PranaClient?
     private var pollTask: Task<Void, Never>?
     private var failures = 0
@@ -72,8 +78,10 @@ final class PranaStore {
     /// on with it.
     private var beforeOff: PranaSwitch?
 
-    init(host: String) {
+    /// `newClient` is there for tests, which answer the requests themselves.
+    init(host: String, newClient: @escaping (String) throws -> PranaClient = { try PranaClient(host: $0) }) {
         self.host = host
+        self.newClient = newClient
         makeClient()
         startPolling()
     }
@@ -88,7 +96,7 @@ final class PranaStore {
 
     private func makeClient() {
         do {
-            client = try PranaClient(host: host)
+            client = try newClient(host)
             lastError = nil
         } catch {
             client = nil
@@ -172,11 +180,22 @@ final class PranaStore {
             }
             commandsInFlight -= 1
             commandEpoch += 1
-            try? await Task.sleep(for: .milliseconds(600))
+            // The pause comes before the next command too: that one starts by
+            // reading the unit, and must see what this one did.
+            try? await Task.sleep(for: settleDelay)
+            // With another command waiting, a reading taken now would be thrown
+            // away (see `refresh`) and only hold that command up. The last command
+            // in the run re-reads, and checks itself against that.
+            guard commandsInFlight == 0 else { return }
             if await refresh(), sent, let ignored, let state, let message = ignored(state) {
                 commandError = message
             }
         }
+    }
+
+    /// Waits for the commands sent so far, and the re-read after the last of them.
+    func settled() async {
+        await lastCommand?.value
     }
 
     func setLevel(_ level: Int, fan: FanType) {

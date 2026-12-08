@@ -47,7 +47,7 @@ To work in Xcode, open `Package.swift`.
 
 1. **Allow local network access** when macOS asks. If you clicked Don't Allow, turn it on in System Settings → Privacy & Security → Local Network.
 2. **Wait a few seconds.** PranaBar searches for units and adds every one it finds. The first one becomes the default.
-3. **If your unit doesn't appear,** open Settings → Units → Add a Unit… and type its IP address, for example `192.168.1.40`. Your router's device list shows it.
+3. **If your unit doesn't appear,** open Settings → Units → Add a Unit… and type its IP address, for example `192.168.1.40`. Your router's device list shows it. A pasted `http://192.168.1.40/` works too.
 
 ### Settings
 
@@ -92,7 +92,7 @@ flowchart LR
 ```
 
 - **Polling:** each unit has its own `PranaStore`. It reads the unit every 3 s while that unit is on screen and every 45 s otherwise.
-- **Changes:** a command updates the popover straight away, then PranaBar re-reads the unit to check it took.
+- **Changes:** a command updates the popover straight away, then PranaBar re-reads the unit to check it took. Commands go one at a time, 0.6 s apart. After several in a row, only the last is followed by a re-read and checked.
 - **Finding units:** Bonjour is Apple's way for devices to announce themselves on a network. PranaBar searches only when it has a reason:
   - on first launch, until 30 seconds after the first unit is added (and on every launch until one is found)
   - while the Add a Unit sheet is open
@@ -130,6 +130,7 @@ To watch the searches: `log stream --predicate 'category == "discovery"'`.
 | `Sources/PranaBar` | The SwiftUI `MenuBarExtra` app. `Units` owns the saved units, one `PranaStore` each, the default unit and the altitude. It also runs `UnitBrowser` (Bonjour). |
 | `Support/Info.plist` | Hides the Dock icon (`LSUIElement`), allows local networking, and declares `_prana._tcp` in `NSBonjourServices` (macOS won't search for a service the app hasn't declared). Embedded for `swift run`; copied into the bundle by `scripts/bundle.sh`. |
 | `Tests/PranaKitTests` | Tests for the models, encodings, switch rules and saved-unit matching. |
+| `Tests/PranaBarTests` | Tests for `PranaStore` (what it sends, in what order, and what it reports), `PranaClient` over HTTP, and loading saved units. They run against `FakeUnit`, a unit inside the test process that copies the quirks in the [API notes](#prana-local-api), so nothing touches the network. They show the app handles a unit that behaves as the notes say, not that a real unit still does. |
 
 ### Scripts
 
@@ -151,7 +152,7 @@ Commands from PranaBar show below. Ctrl-C to stop.
   Loft: /setSpeed {"speed": 30, "fanType": "bounded"}
 ```
 
-- It copies the real unit's quirks from the [API notes](#prana-local-api): the write encodings, "ok" to ignored commands, the toggle switches, Boost and the link rules.
+- It copies the real unit's quirks from the [API notes](#prana-local-api): the write encodings, "ok" to ignored commands, the toggle switches, Boost and the link rules. `Tests/PranaBarTests/FakeUnit.swift` copies the same rules for the tests, so change both together.
 - It needs root for the addresses and port 80. Ctrl-C removes the addresses.
 - Remove the fake units in Settings afterwards, or they'll show as offline.
 
@@ -254,7 +255,7 @@ So a toggle switch must only be sent when the fresh state differs from the targe
 
 The popover shows pressure as a Low / Normal / High band plus a 3-hour trend, with the hPa figure only in the hover hint.
 
-- **Trend** (`PressureHistory`): averaged over 15 minutes at each end, because the unit only reports whole mmHg. Worked out on raw readings; the altitude correction barely changes it.
+- **Trend** (`PressureHistory`): averaged over 15 minutes at each end, because the unit only reports whole mmHg. The change between the two averages is scaled to 3 hours by the time between their middles, which is about 15 minutes less than the whole span. Worked out on raw readings; the altitude correction barely changes it.
 - **Altitude correction** (`Pressure.seaLevel`): the standard barometric formula, using the outside temperature. At 0 m the raw reading shows, which is lower than the forecast by about 1 hPa per 8 m of altitude.
 - **Band** (`PressureLevel`): Low below 1000 hPa, High above 1025 hPa. Needs an altitude.
 
